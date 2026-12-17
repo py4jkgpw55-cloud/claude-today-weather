@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘 외출 체크</title>
+<link rel="stylesheet" href="src/vendor/leaflet/leaflet.css">   <!-- 지도 부품 Leaflet 1.9.4 (BSD-2, src/vendor/leaflet/LICENSE) -->
+
+<style>
+  :root {
+    --bg: #eef3f8;
+    --card: #ffffff;
+    --text: #1d2733;
+    --sub: #5f6c7b;
+    --accent: #2f6fed;
+    --line: #dde4ec;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px 16px 120px;
+  }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 8px 0 16px; }
+
+  .card {
+    background: var(--card);
+    border-radius: 20px;
+    padding: 24px 20px;
+    box-shadow: 0 4px 16px rgba(30, 50, 80, 0.08);
+  }
+  .region-name { color: var(--sub); font-size: 1rem; margin: 0 0 4px; }
+  .condition { font-size: 1.6rem; font-weight: 700; margin: 0 0 8px; }
+  /* 날씨 아이콘: 글자 크기와 비슷하게 */
+  .wicon {
+    width: 1.1em; height: 1.1em; vertical-align: -0.17em; margin-right: 0.3em;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .temp { font-size: 4rem; font-weight: 700; line-height: 1.1; margin: 0 0 16px; }
+  .rows { border-top: 1px solid var(--line); }
+  .row {
+    display: flex; justify-content: space-between;
+    padding: 14px 0; border-bottom: 1px solid var(--line);
+    font-size: 1.1rem;
+  }
+  .row span:first-child { color: var(--sub); }
+  .row span:last-child { font-weight: 700; }
+  .credit { margin: 16px 0 0; font-size: 0.85rem; color: var(--sub); }
+  .credit a { color: var(--accent); }
+  .status { text-align: center; color: var(--sub); padding: 24px 0; font-size: 1.1rem; }
+  .status.error { color: #c0392b; }
+
+  /* 아래쪽 아일랜드 버튼 */
+  .island {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: #1d2733; color: #fff; border: 0; border-radius: 999px;
+    padding: 16px 28px; font-size: 1.1rem; font-family: inherit; font-weight: 700;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); cursor: pointer; min-height: 52px;
+    z-index: 10;
+  }
+  .island:focus-visible, .region-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* 위로 올라오는 지역 선택창 */
+  .backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35);
+    opacity: 0; pointer-events: none; transition: opacity 0.25s; z-index: 20;
+  }
+  .backdrop.open { opacity: 1; pointer-events: auto; }
+  .sheet {
+    position: fixed; left: 50%; bottom: 12px; width: calc(100% - 24px); max-width: 456px;
+    transform: translate(-50%, 120%);
+    visibility: hidden;                       /* 닫혀 있을 땐 누르거나 포커스를 받을 수 없게 */
+    transition: transform 0.25s ease, visibility 0s linear 0.25s;
+    background: var(--card); border-radius: 28px; padding: 20px 16px 16px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3); z-index: 30;
+    will-change: transform;
+  }
+  .sheet.open { transform: translate(-50%, 0); visibility: visible; transition: transform 0.25s ease, visibility 0s; }
+  /* 선택창이 열려 있는 동안 아일랜드는 숨겨서, 같은 자리를 두 번 누르는 실수를 막음 */
+  body.sheet-open .island { opacity: 0; pointer-events: none; }
+  .island { transition: opacity 0.15s; }
+  button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .card { transition: opacity 0.15s; }
+  .card.loading { opacity: 0.5; }
+
+  /* ---- 오늘의 옷차림 (새로 추가) ---- */
+  .outfit-card { margin-top: 16px; }
+  .outfit-card h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+  .seg button {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    border-radius: 12px; padding: 12px 0; font-size: 1rem; font-family: inherit; cursor: pointer; min-height: 48px;
+  }
+  .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .seg button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .outfit-main { font-size: 1.6rem; font-weight: 700; margin: 0 0 6px; }
+  .gender { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+  .gender button {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    border-radius: 999px; padding: 8px 20px; font-size: 0.95rem; font-family: inherit; cursor: pointer; min-height: 40px;
+  }
+  .gender button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  .gender button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .avatar { margin: 0 auto 12px; max-width: 240px; }
+  .avatar svg { display: block; width: 100%; height: auto; }
+  .umbrella { display: inline-block; background: #fff3cd; color: #7a5b00; border-radius: 999px; padding: 6px 14px; font-weight: 700; margin: 4px 0 8px; }
+  .umbrella[hidden] { display: none; }
+  .outfit-note { color: var(--sub); font-size: 0.95rem; margin: 6px 0 0; line-height: 1.5; }
+  .tips-title { font-size: 1rem; margin: 18px 0 8px; }
+  .tips { list-style: none; margin: 0; padding: 0; }
+  .tips li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 1rem; line-height: 1.5; }
+  .tips .q { color: var(--accent); font-size: 0.8rem; margin-left: 6px; white-space: nowrap; }
+  .how { margin-top: 16px; padding: 14px; background: var(--bg); border-radius: 14px; font-size: 0.88rem; color: var(--sub); line-height: 1.6; }
+  .how summary {
+    cursor: pointer; list-style: none; font-size: 0.95rem; font-weight: 700; color: var(--text);
+    min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .how summary::-webkit-details-marker { display: none; }
+  .how summary::after { content: "▾"; color: var(--sub); transition: transform 0.2s; }
+  .how[open] summary::after { transform: rotate(180deg); }
+  .how[open] summary { margin-bottom: 8px; }
+  .how summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+  .how p { margin: 0 0 8px; }
+  .how b { color: var(--text); }
+  .queries { margin: 0 0 8px; padding-left: 22px; }
+  .queries li { margin-bottom: 4px; word-break: keep-all; overflow-wrap: anywhere; }
+  .how-note { font-size: 0.82rem; }
+  /* ---- 야외활동 적합 체크 (새로 추가) ---- */
+  .outdoor-card { margin-top: 16px; }
+  .outdoor-card h2 { font-size: 1.1rem; margin: 0 0 6px; }
+  .outdoor-sub { color: var(--sub); font-size: 0.9rem; margin: 0 0 12px; }
+  .otable { width: 100%; border-collapse: collapse; }
+  .otable th { font-size: 0.8rem; color: var(--sub); font-weight: 400; text-align: center; padding: 0 2px 8px; }
+  .otable th:first-child { text-align: left; }
+  .otable td { padding: 12px 2px; border-top: 1px solid var(--line); text-align: center; vertical-align: middle; }
+  .otable td:first-child { text-align: left; font-weight: 700; font-size: 1rem; }
+  .otable td:first-child .wicon { color: var(--sub); }
+  .ores { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 700; font-size: 0.85rem; }
+  .ores .wicon { width: 1.6em; height: 1.6em; margin: 0; vertical-align: 0; }
+  .ok { color: #1c8a4a; }
+  .no { color: #c0392b; }
+  .ores.small .wicon { width: 1.7em; height: 1.7em; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .otable th { white-space: nowrap; }
+  .otable td:first-child { white-space: nowrap; }
+  .otable td:first-child .wicon { margin-right: 0.35em; }
+  .overall { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: 0.95rem; white-space: nowrap; }
+  .overall .wicon { width: 1.5em; height: 1.5em; margin: 0; vertical-align: 0; }
+  .why { display: block; font-size: 0.74rem; font-weight: 400; color: var(--sub); margin-top: 2px; white-space: normal; max-width: 7.5em; }
+  /* ---- 여행 칸 「혹시 여행 가실 계획인가요?」 (새로 추가) ---- */
+  .trip-card { margin-top: 16px; }
+  .trip-card h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  .trip-label { color: var(--sub); font-size: 0.9rem; margin: 14px 0 6px; }
+  .trip-label small { font-size: 0.82rem; }
+  .trip-select {
+    width: 100%; min-height: 48px; font-size: 1rem; font-family: inherit; color: var(--text);
+    border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 0 12px;
+  }
+  .trip-select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .trip-map {
+    height: 260px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
+    isolation: isolate; /* 지도 부품이 아래 섬 버튼 위로 올라오지 않게 */
+    margin-bottom: 10px; touch-action: pan-x pan-y;
+  }
+  .trip-map[hidden] { display: none; }
+  .trip-tip.leaflet-tooltip { font-family: inherit; font-size: 0.78rem; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+  .trip-regions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .trip-chip, .trip-days button, .trip-seg button, .trip-gender button {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    font-family: inherit; cursor: pointer;
+  }
+  .trip-chip { border-radius: 12px; padding: 10px 4px; font-size: 0.95rem; min-height: 48px; word-break: keep-all; }
+  .trip-chip[aria-pressed="true"], .trip-days button[aria-pressed="true"], .trip-seg button[aria-pressed="true"], .trip-gender button[aria-pressed="true"] {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700;
+  }
+  .trip-chip:focus-visible, .trip-days button:focus-visible, .trip-seg button:focus-visible, .trip-gender button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .trip-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .trip-days button { border-radius: 12px; padding: 8px 2px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.95rem; }
+  .trip-days small { font-size: 0.72rem; opacity: 0.85; min-height: 1em; }
+  .trip-result-box { margin-top: 16px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .trip-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0 12px; }
+  .trip-seg button { border-radius: 12px; padding: 12px 0; font-size: 1rem; min-height: 48px; }
+  .trip-gender { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+  .trip-gender button { border-radius: 999px; padding: 8px 20px; font-size: 0.95rem; min-height: 40px; }
+  .trip-url { display: block; word-break: break-all; font-size: 0.78rem; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0 0 8px; }
+  /* ---- 무신사 검색 링크 (새로 추가) ---- */
+  .shop { margin-top: 12px; }
+  .shop-title { margin: 0 0 6px; font-size: 0.9rem; font-weight: 700; }
+  .shop-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .shop-link {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px;
+    border: 1px solid var(--line); border-radius: 999px; background: #fff;
+    color: var(--accent); font-weight: 700; font-size: 0.95rem; text-decoration: none;
+  }
+  .book-link {
+    display: flex; align-items: center; justify-content: center; min-height: 48px; width: 100%;
+    border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 1rem; text-decoration: none;
+  }
+  .shop-note { margin: 6px 0 0; font-size: 0.78rem; color: #6b7280; }
+  /* ---- 「AI로 더 알아보기」 (새로 추가) ---- */
+  .ai-tips { margin-top: 12px; }
+  .ai-btn {
+    display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 48px;
+    border: 1px solid var(--accent); background: #fff; color: var(--accent);
+    border-radius: 12px; font-size: 1rem; font-weight: 700; font-family: inherit; cursor: pointer;
+  }
+  .ai-btn .wicon { margin: 0; }
+  .ai-btn:disabled { opacity: 0.6; cursor: progress; }
+  .ai-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .ai-out { margin-top: 10px; padding: 14px; background: var(--bg); border-radius: 14px; font-size: 0.95rem; line-height: 1.55; }
+  .ai-out[hidden] { display: none; }
+  .ai-title { font-size: 1rem; margin: 0 0 8px; }
+  .ai-sub { font-size: 0.9rem; margin: 14px 0 6px; }
+  .ai-list { margin: 0; padding-left: 22px; }
+  .ai-list li { margin-bottom: 6px; }
+  .ai-ref { color: var(--accent); font-size: 0.8rem; margin-left: 4px; white-space: nowrap; }
+  .ai-sources { margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
+  .ai-sources li { padding: 3px 0; word-break: break-all; }
+  .ai-sources a { color: var(--accent); }
+  .ai-note { color: var(--sub); font-size: 0.82rem; margin: 10px 0 0; }
+  .ai-warn { background: #fff3cd; color: #7a5b00; border-radius: 10px; padding: 8px 10px; font-size: 0.88rem; margin: 12px 0 0; }
+  .ai-wait { margin: 0; color: var(--sub); }
+  .ai-error { background: #fdecea; color: #9c2b20; border-radius: 10px; padding: 10px 12px; }
+  .ai-error-main { margin: 0; font-weight: 700; }
+  .ai-error-detail { margin: 6px 0 0; font-size: 0.85rem; word-break: break-all; }
+  .ai-suggest { display: block; width: 100%; height: 64px; border: 0; margin-top: 4px; border-radius: 8px; }
+  .sheet h2 { font-size: 1.1rem; margin: 0 0 14px 4px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .region-btn {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    border-radius: 14px; padding: 16px 0; font-size: 1.05rem; font-family: inherit;
+    cursor: pointer; min-height: 52px;
+  }
+  .region-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+<!-- 날씨 아이콘: Lucide (https://lucide.dev) · ISC License · Copyright (c) Lucide Contributors -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+  <symbol id="i-cloud-sun" viewBox="0 0 24 24"><path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"/></symbol>
+  <symbol id="i-cloud-fog" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 17H7"/><path d="M17 21H9"/></symbol>
+  <symbol id="i-cloud-drizzle" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 19v1"/><path d="M8 14v1"/><path d="M16 19v1"/><path d="M16 14v1"/><path d="M12 21v1"/><path d="M12 16v1"/></symbol>
+  <symbol id="i-cloud-rain" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></symbol>
+  <symbol id="i-cloud-snow" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01"/><path d="M8 19h.01"/><path d="M12 17h.01"/><path d="M12 21h.01"/><path d="M16 15h.01"/><path d="M16 19h.01"/></symbol>
+  <symbol id="i-cloud-lightning" viewBox="0 0 24 24"><path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></symbol>
+  <symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+  <symbol id="i-dog" viewBox="0 0 24 24"><path d="M11.25 16.25h1.5L12 17z"/><path d="M16 14v.5"/><path d="M4.42 11.247A13.2 13.2 0 0 0 4 14.556C4 18.728 7.582 21 12 21s8-2.272 8-6.444a11.7 11.7 0 0 0-.493-3.309"/><path d="M8 14v.5"/><path d="M8.5 8.5c-.384 1.05-1.083 2.028-2.344 2.5-1.931.722-3.576-.297-3.656-1-.113-.994 1.177-6.53 4-7 1.923-.321 3.651.845 3.651 2.235A7.5 7.5 0 0 1 14 5.277c0-1.39 1.844-2.598 3.767-2.277 2.823.47 4.113 6.006 4 7-.08.703-1.725 1.722-3.656 1-1.261-.472-1.855-1.45-2.239-2.5"/></symbol>
+  <symbol id="i-footprints" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 22V2.8a.8.8 0 0 1 1.17-.71l11.38 5.69a.8.8 0 0 1 0 1.44L6 15.5"/></symbol>
+  <symbol id="i-tent" viewBox="0 0 24 24"><path d="M3.5 21 14 3"/><path d="M20.5 21 10 3"/><path d="M15.5 21 12 15l-3.5 6"/><path d="M2 21h20"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol>
+  <symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5"/><path d="M12 17h.01"/></symbol>
+</svg>
+<main>
+  <h1>오늘 외출 체크</h1>
+
+  <section class="card" aria-live="polite">
+    <div id="status" class="status">불러오는 중…</div>
+    <div id="result" hidden>
+      <p class="region-name" id="regionName"></p>
+      <p class="condition" id="condition"></p>
+      <p class="temp" id="temp"></p>
+      <div class="rows">
+        <div class="row"><span>지금 강수량</span><span id="rain"></span></div>
+        <div class="row"><span>오늘 최저</span><span id="tmin"></span></div>
+        <div class="row"><span>오늘 최고</span><span id="tmax"></span></div>
+      </div>
+      <p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a></p>
+    </div>
+  </section>
+
+  <section class="card outfit-card" id="outfitCard" hidden>
+    <h2>오늘의 옷차림</h2>
+    <div class="seg" role="group" aria-label="체질 선택">
+      <button type="button" data-body="cold" aria-pressed="false">추위 잘 탐</button>
+      <button type="button" data-body="normal" aria-pressed="true">보통</button>
+      <button type="button" data-body="hot" aria-pressed="false">더위 잘 탐</button>
+    </div>
+    <div class="gender" role="group" aria-label="아바타 성별">
+      <button type="button" data-g="male" aria-pressed="true">남성</button>
+      <button type="button" data-g="female" aria-pressed="false">여성</button>
+    </div>
+    <div class="avatar" id="avatar" role="img" aria-label="아바타"></div>
+    <p class="outfit-main" id="outfitText"></p>
+    <div id="umbrella" class="umbrella" hidden>☂ 우산 챙기기</div>
+    <p class="outfit-note" id="outfitNote"></p>
+    <div class="shop" id="shopTop"></div>
+    <div class="ai-tips" id="aiTipsTop"></div>
+    <h3 class="tips-title" id="tipsTitle"></h3>
+    <ul class="tips" id="tips"></ul>
+
+    <details class="how">
+      <summary>이 추천은 어떻게 만들었나요?</summary>
+      <p><b>만든 AI</b>: Claude (Anthropic, 모델 claude-sonnet-5-5) · 2026-12-17</p>
+      <p><b>방법</b>: 아래 검색어로 인터넷 검색을 한 결과를 Claude가 읽고 정리했어요. 체질별 "정해진 기준 데이터"는 없어서, 이 추천은 공식 기준이 아니라 AI가 검색 결과를 요약한 참고용이에요.</p>
+      <p><b>쓰지 않은 것</b>: 제미나이, ChatGPT 등 다른 AI는 쓰지 않았어요. 검색 도구가 어떤 검색 엔진인지는 알려 주지 않아서, 구글 검색이라고는 적지 않았어요.</p>
+      <p><b>사용한 검색어</b></p>
+      <ol class="queries" id="queries"></ol>
+      <p class="how-note">체온 보정(±3°C)은 검색어 ⑤⑥⑦ 결과를 보고 Claude가 정한 값이에요. 자료에 그대로 나온 숫자가 아니에요. 생활 매체 기사가 많아 의학적으로 확정된 내용은 아니에요. 갑자기 추위나 더위를 훨씬 많이 탄다면 병원 상담을 권해요.</p>
+    </details>
+  </section>
+
+  <section class="card outdoor-card" id="outdoorCard" hidden>
+    <h2>야외활동 적합 체크</h2>
+    <p class="outdoor-sub" id="outdoorSub"></p>
+    <table class="otable">
+      <thead><tr><th scope="col">활동</th><th scope="col">기온</th><th scope="col">강수·번개</th><th scope="col">종합</th></tr></thead>
+      <tbody id="outdoorBody"></tbody>
+    </table>
+    <p class="outfit-note">바람, 체감온도, 기상특보는 아직 반영하지 않아요. 폭염은 체감온도 대신 기온 33°C 이상으로 봐요.</p>
+    <details class="how">
+      <summary>판정 기준 보기</summary>
+      <p><b>모든 활동 공통 부적합</b>: 기온 -5°C 이하(한파), 기온 33°C 이상(폭염), 천둥번개</p>
+      <p><b>강아지 산책</b>: 기온 0°C 미만 또는 29°C 초과, 비·눈이 오면 부적합 (모든 강아지에 맞게 보수적으로 잡은 값)</p>
+      <p><b>러닝</b>: 기온 28°C 초과, 비·눈이 오면 부적합</p>
+      <p><b>골프</b>: 기온 32°C 초과, 비·눈이 오면 부적합</p>
+      <p><b>캠핑</b>: 시간당 강수량이 5mm를 넘으면 부적합 (5mm 이하는 적합)</p>
+      <p class="how-note">기준은 같은 폴더의 야외활동_적합환경.md에 정리한 자료(여러 기관·전문 매체 글을 AI가 검색해 정리)를 바탕으로 했어요. 일부 숫자는 자료에 그대로 없고 사용자와 AI가 정한 값이에요. 공식 기준이 아니라 참고용이에요.</p>
+    </details>
+  </section>
+
+  <section class="card trip-card" id="tripCard">
+    <h2>혹시 여행 가실 계획인가요?</h2>
+    <label class="trip-label" for="tripCountry" style="margin-top:0">나라</label>
+    <select class="trip-select" id="tripCountry">
+      <option value="">나라를 골라 주세요</option>
+    </select>
+
+    <div id="tripPick" hidden>
+      <p class="trip-label">지역 <small>(지도의 동그라미나 아래 버튼을 눌러요)</small></p>
+      <div class="trip-map" id="tripMap" aria-label="지역 지도. 아래 지역 버튼으로도 고를 수 있어요"></div>
+      <div class="trip-regions" id="tripRegions"></div>
+    </div>
+
+    <div id="tripResult" hidden>
+      <div class="trip-result-box">
+        <p class="trip-label">날짜 <small>(최대 7일 후까지, 그 나라 현지 날짜 기준)</small></p>
+        <div class="trip-days" id="tripDays" role="group" aria-label="날짜 선택"></div>
+
+        <div id="tripStatus" class="status">불러오는 중…</div>
+        <div id="tripWeather" hidden aria-live="polite">
+          <p class="region-name" id="tripWhere" style="margin-top:16px"></p>
+          <p class="condition" id="tripCondition"></p>
+          <div class="rows">
+            <div class="row"><span>최고 기온</span><span id="tripTmax"></span></div>
+            <div class="row"><span>최저 기온</span><span id="tripTmin"></span></div>
+            <div class="row"><span>평균 기온</span><span id="tripTmean"></span></div>
+            <div class="row"><span>하루 강수량</span><span id="tripRain"></span></div>
+          </div>
+
+          <div class="trip-seg" role="group" aria-label="여행 칸 체질 선택">
+            <button type="button" data-body="cold" aria-pressed="false">추위 잘 탐</button>
+            <button type="button" data-body="normal" aria-pressed="true">보통</button>
+            <button type="button" data-body="hot" aria-pressed="false">더위 잘 탐</button>
+          </div>
+          <div class="trip-gender" role="group" aria-label="여행 칸 아바타 성별">
+            <button type="button" data-g="male" aria-pressed="true">남성</button>
+            <button type="button" data-g="female" aria-pressed="false">여성</button>
+          </div>
+          <div class="avatar" id="tripAvatar" role="img" aria-label="아바타"></div>
+          <p class="outfit-main" id="tripOutfit"></p>
+          <div id="tripUmbrella" class="umbrella" hidden>☂ 우산 챙기기</div>
+          <p class="outfit-note" id="tripNote"></p>
+          <div class="shop" id="shopTrip"></div>
+          <div class="shop" id="tripBook"></div>
+          <div class="ai-tips" id="aiTipsTrip"></div>
+
+          <details class="how">
+            <summary>이 날씨는 어디서 가져왔나요?</summary>
+            <p>고른 지역의 위도·경도로 Open-Meteo에 요청한 주소예요. 오늘부터 8일치를 한 번에 받아 와서, 날짜를 바꾸면 받아 둔 값을 보여 줘요.</p>
+            <code class="trip-url" id="tripUrl"></code>
+            <p class="how-note">날짜가 멀수록 예보가 덜 정확해요. 옷차림은 그날 평균기온에 체질 보정(±3°C)을 해서 옷차림_구간표 기준으로 골랐어요. 지도는 OpenStreetMap, 지도 부품은 Leaflet을 썼어요.</p>
+          </details>
+          <p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<button class="island" id="openBtn" aria-haspopup="dialog">📍 <span id="openLabel">서울</span> ▲</button>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet" role="dialog" aria-label="지역 선택" aria-hidden="true">
+  <h2>지역을 골라 줘</h2>
+  <div class="grid" id="grid"></div>
+</div>
+
+<!-- 기능별로 나눈 코드. 위에서 아래 순서대로 불러와야 함 (뒤 파일이 앞 파일의 함수를 씀) -->
+<script src="src/vendor/leaflet/leaflet.js"></script>
+<script src="src/common.js"></script>
+<script src="src/regions.js"></script>
+<script src="src/weather-code.js"></script>
+<script src="src/outfit.js"></script>
+<script src="src/avatar.js"></script>
+<script src="src/outdoor.js"></script>
+<script src="src/weather.js"></script>
+<script src="src/region-sheet.js"></script>
+<script src="src/trip-data.js"></script>
+<script src="src/trip-map.js"></script>
+<script src="src/trip.js"></script>
+<script src="src/shop-links.js"></script>
+<script src="src/ai-tips.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
